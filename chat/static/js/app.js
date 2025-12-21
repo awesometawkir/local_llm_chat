@@ -183,7 +183,11 @@ document.addEventListener('DOMContentLoaded', () => {
     // Fetch Models
     async function fetchModels() {
         try {
+            modelList.innerHTML = '<div class="p-4 text-xs text-gray-400 italic">Scanning for models...</div>';
+            
             const response = await fetch('/api/models/');
+            if (!response.ok) throw new Error("Server Error");
+            
             const data = await response.json();
             
             modelList.innerHTML = ''; // Clear placeholder
@@ -212,12 +216,23 @@ document.addEventListener('DOMContentLoaded', () => {
                     if (index === 0) selectModel(model.name, btn);
                 });
             } else {
-                modelList.innerHTML = '<div class="p-4 text-sm text-red-400">No models found. ensure Ollama is running.</div>';
+                 showModelError("No models found. is Ollama running?");
             }
         } catch (error) {
             console.error('Error fetching models:', error);
-            modelList.innerHTML = '<div class="p-4 text-sm text-red-400">Failed to load models.</div>';
+            showModelError("Failed to connect to Ollama.");
         }
+    }
+    
+    function showModelError(msg) {
+        modelList.innerHTML = `
+            <div class="p-4 flex flex-col items-center justify-center gap-2">
+                <p class="text-xs text-red-400 text-center">${msg}</p>
+                <button onclick="location.reload()" class="text-xs bg-gray-700 hover:bg-gray-600 px-3 py-1 rounded text-white transition-colors">
+                    Retry Connection
+                </button>
+            </div>
+        `;
     }
 
     function selectModel(modelName, btnElement) {

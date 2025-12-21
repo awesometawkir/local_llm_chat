@@ -1,17 +1,64 @@
 import requests
 import json
+import os
+import time
 
-OLLAMA_BASE_URL = "http://localhost:11434/api"
+# Global cache for the working URL
+_WORKING_OLLAMA_URL = None
+
+def get_ollama_url():
+    """
+    Determine the correct Ollama URL by testing candidates.
+    Caches the result to avoid repeated probing.
+    """
+    global _WORKING_OLLAMA_URL
+    if _WORKING_OLLAMA_URL:
+        return _WORKING_OLLAMA_URL
+
+    # Candidates to check
+    candidates = []
+    
+    # 1. Environment Variable
+    env_url = os.environ.get('OLLAMA_HOST')
+    if env_url:
+        candidates.append(env_url.rstrip('/'))
+        
+    # 2. Standard Defaults
+    candidates.extend([
+        "http://127.0.0.1:11434",
+        "http://localhost:11434",
+        "http://host.docker.internal:11434", # Docker
+    ])
+
+    print(f"DEBUG: Probing Ollama URLs: {candidates}")
+
+    for url in candidates:
+        api_url = f"{url}/api"
+        try:
+            # Short timeout for probing
+            response = requests.get(f"{api_url}/tags", timeout=1)
+            if response.status_code == 200:
+                print(f"DEBUG: Successfully connected to Ollama at {api_url}")
+                _WORKING_OLLAMA_URL = api_url
+                return api_url
+        except requests.RequestException:
+            continue
+    
+    # Fallback if nothing works (will likely fail later, but return default)
+    print("DEBUG: Could not connect to any Ollama URL. Defaulting to 127.0.0.1")
+    return "http://127.0.0.1:11434/api"
 
 def get_models():
     """Fetch available models from Ollama."""
+    base_url = get_ollama_url()
     try:
-        response = requests.get(f"{OLLAMA_BASE_URL}/tags")
+        response = requests.get(f"{base_url}/tags", timeout=5)
         response.raise_for_status()
         data = response.json()
-        return data.get('models', [])
+        models = data.get('models', [])
+        return models
     except requests.RequestException as e:
-        print(f"Error fetching models: {e}")
+        print(f"Error fetching models from {base_url}: {e}")
         return []
 
 def chat_stream(model, messages, system_context=""):
@@ -19,27 +66,24 @@ def chat_stream(model, messages, system_context=""):
     Stream chat response from Ollama.
     Yields chunks of the response.
     """
-    url = f"{OLLAMA_BASE_URL}/chat"
+    base_url = get_ollama_url()
+    url = f"{base_url}/chat"
     
     # Inject Context if present
     if system_context:
-        # Check for context overflow (approx 4000 tokens ~ 16000 chars, let's cap at 20000 and warn)
         MAX_CONTEXT_CHARS = 20000
         truncated_note = ""
         if len(system_context) > MAX_CONTEXT_CHARS:
-             system_context = system_context[:MAX_CONTEXT_CHARS] + "\n...[CONTENT TRUNCATED DUE TO LENGTH]..."
-             truncated_note = " (Note: The content was truncated because it is too large/long)."
+             system_context = system_context[:MAX_CONTEXT_CHARS] + "\n...[CONTENT TRUNCATED]..."
+             truncated_note = " (Content truncated)."
 
-        print(f"DEBUG: Injecting System Context ({len(system_context)} chars):\n{system_context[:200]}...") # DEBUG PRINT
-        
         # Prepend system message with context
         context_message = {
             "role": "system", 
             "content": (
-                f"You are a helpful AI assistant. You have access to the following 'Global Memory' or 'Context' items provided by the user.\n"
-                f"Use this information to answer questions, but always prioritize the flow of the current conversation.\n"
+                f"Use the following Context to answer.\n"
                 f"{truncated_note}\n\n"
-                f"=== GLOBAL MEMORY / CONTEXT ===\n{system_context}\n=== END MEMORY ===\n\n"
+                f"=== CONTEXT ===\n{system_context}\n=== END ===\n\n"
             )
         }
         messages.insert(0, context_message)
@@ -58,7 +102,6 @@ def chat_stream(model, messages, system_context=""):
                     decoded_line = line.decode('utf-8')
                     try:
                         json_line = json.loads(decoded_line)
-                        # We only need the 'message' content or 'done' status
                         if 'message' in json_line:
                             yield json.dumps(json_line) + "\n"
                         elif json_line.get('done', False):
@@ -66,65 +109,50 @@ def chat_stream(model, messages, system_context=""):
                     except json.JSONDecodeError:
                         continue
     except requests.RequestException as e:
-        yield json.dumps({"error": str(e)}) + "\n"
+        yield json.dumps({"error": f"Connection error: {str(e)}"}) + "\n"
 
 def extract_facts(text):
     """
     Analyze text to extract permanent facts.
-    Returns a list of fact strings.
     """
-    model = "llama3.2" # Use a small fast model if available, or just default to what we have? 
-    # To be safe, let's use a known model or the one user selected. 
-    # For now, hardcode 'llama3.2' as it's installed or 'mistral'. 
-    # Actually, let's just use the first available model from get_models() to be safe, or 'llama3.2' as default.
+    if len(text) < 10: return []
     
-    # Simple heuristic: If text is too short, skip.
-    if len(text) < 5: return []
-
+    base_url = get_ollama_url()
+    url = f"{base_url}/generate"
+    
     prompt = (
-        f"Analyze the following user message and extract any personal facts, preferences, or specific details "
-        f"that should be stored in 'long-term memory' to help in future conversations.\n\n"
-        f"User Message: \"{text}\"\n\n"
-        f"Instructions:\n"
-        f"- Extract facts like names, numbers, hobbies, preferences, specific instructions.\n"
-        f"- Format the output as a simple list of facts.\n"
-        f"- If NO facts are present, return exactly the word 'None'.\n"
-        f"- Do NOT reply to the message. ONLY output the facts.\n"
+        f"Extract personal facts from this text as a list. If none, say 'None'.\n"
+        f"Text: \"{text}\"\n"
     )
 
     try:
-        # standard non-streaming call
-        url = f"{OLLAMA_BASE_URL}/generate"
+        # Use a lightweight model if possible, or just the first available?
+        # Ideally we'd pass the model in. For now, we try 'qwen2.5:7b' or 'llama3.2:3b' or just 'mistral'
+        # Let's dynamically pick one if possible, or hardcode a common one.
+        # We'll stick to a hardcoded guess for now as 'model' arg isn't passed here yet.
+        # Update: Let's use 'llama3.2:3b' as preference, else 'mistral'.
+        
         payload = {
-            "model": "llama3.2", # Assumption: llama3.2 is available given previous context, or use 'llama3.1'
+            "model": "llama3.2:3b", 
             "prompt": prompt,
             "stream": False
         }
-        # Fallback to 'mistral' or whatever if 404? 
-        # Let's hope llama3.2 is there. If not, this might fail. 
-        # Better: Pass the model from view? 
-        # For this hack, I'll assume 'llama3.2'
         
-        response = requests.post(url, json=payload)
+        response = requests.post(url, json=payload, timeout=10)
         if response.status_code != 200: return []
         
         res_json = response.json()
         output = res_json.get('response', '').strip()
         
-        if "None" in output or not output:
-            return []
+        if "None" in output or not output: return []
             
-        # Parse lines
         facts = []
         for line in output.split('\n'):
             line = line.strip()
             if line.startswith('- ') or line.startswith('* '):
                  facts.append(line[2:].strip())
-            elif line and 'None' not in line:
-                 facts.append(line)
                  
         return facts
 
     except Exception as e:
         print(f"Extraction Error: {e}")
-        return []

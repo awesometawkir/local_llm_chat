@@ -9,7 +9,7 @@ import requests
 import json
 import threading
 from .models import ChatSession, ChatMessage, MemoryItem
-from .services import chat_stream, extract_facts
+from . import services
 
 def login_view(request):
     print(f"DEBUG: Login View Accessed. Method: {request.method}")
