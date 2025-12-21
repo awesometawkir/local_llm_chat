@@ -1,0 +1,10 @@
+Session ID: 18
+Title: my name is tawkir
+Created: 2025-12-16 15:25:02.512950+00:00
+Updated: 2025-12-16 15:25:45.473279+00:00
+--------------------
+Message Count: 4
+[2025-12-16 15:25:02.718093+00:00] user: my name is tawkir
+[2025-12-16 15:25:10.598452+00:00] assistant: Hello Tawkir! It's nice to meet you. How can I assist you today? Do you have any specific questions or topics you'd like to discuss?
+[2025-12-16 15:25:15.714435+00:00] user: what is my name
+[2025-12-16 15:25:45.275329+00:00] assistant: You didn't provide a name in your question. What would you like me to call you?

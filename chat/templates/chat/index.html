@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Ollama Chat</title>
+    
+    <!-- Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Outfit', 'sans-serif'],
+                    },
+                    colors: {
+                        gray: {
+                            900: '#111827',
+                            800: '#1f2937',
+                            700: '#374151',
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+    
+    <!-- Markdown Parser & Highlighter -->
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github-dark.min.css">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+
+    <!-- Custom CSS for Scrollbars & Glassmorphism -->
+    <style>
+        .glass {
+            background: rgba(31, 41, 55, 0.7);
+            backdrop-filter: blur(10px);
+            -webkit-backdrop-filter: blur(10px);
+            border-right: 1px solid rgba(255, 255, 255, 0.05);
+        }
+        
+        .message-content pre {
+            background-color: #1e293b !important;
+            padding: 1rem;
+            border-radius: 0.5rem;
+            overflow-x: auto;
+            margin-top: 0.5rem;
+            margin-bottom: 0.5rem;
+        }
+        
+        /* Custom Scrollbar */
+        ::-webkit-scrollbar {
+            width: 8px;
+            height: 8px;
+        }
+        ::-webkit-scrollbar-track {
+            background: transparent; 
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #4b5563; 
+            border-radius: 4px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #6b7280; 
+        }
+
+        /* Typing Cursor */
+        .typing-cursor {
+            display: inline-block;
+            width: 8px;
+            height: 1.25em; /* Match line height approx */
+            background-color: #818cf8; /* indigo-400 */
+            vertical-align: text-bottom;
+            margin-left: 2px;
+            animation: blink 1s step-end infinite;
+        }
+        @keyframes blink {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0; }
+        }
+    </style>
+</head>
+<body class="bg-gray-900 text-gray-100 font-sans h-[100dvh] flex overflow-hidden selection:bg-indigo-500 selection:text-white relative">
+
+    <!-- Mobile Backdrop -->
+    <div id="mobile-backdrop" class="fixed inset-0 bg-black/50 backdrop-blur-sm z-10 hidden md:hidden transition-opacity duration-300"></div>
+
+    <!-- Sidebar -->
+    <aside class="w-64 glass flex flex-col h-full absolute md:relative z-20 transition-transform duration-300 transform -translate-x-full md:translate-x-0" id="sidebar">
+        <div class="p-6 border-b border-gray-700/50">
+            <h1 class="text-2xl font-bold bg-gradient-to-r from-indigo-400 to-cyan-400 bg-clip-text text-transparent">Ollama Chat</h1>
+            <p class="text-xs text-gray-400 mt-1">Local AI Power</p>
+        </div>
+        
+        <div class="px-4 py-2">
+            <button id="new-chat-btn" class="w-full bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg py-2 flex items-center justify-center gap-2 transition-colors shadow-lg shadow-indigo-500/20 text-sm font-medium">
+                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="w-4 h-4">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
+                </svg>
+                New Chat
+            </button>
+        </div>
+
+        <div class="flex-1 overflow-y-auto px-4 space-y-4">
+            <!-- Session List -->
+            <div>
+                <h3 class="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-2 sticky top-0 bg-gray-900/50 backdrop-blur-sm py-1">History</h3>
+                <div class="space-y-1" id="session-list">
+                    <!-- Sessions injected here -->
+                </div>
+            </div>
+
+            <!-- Model List -->
+            <div>
+                <h3 class="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-2 sticky top-0 bg-gray-900/50 backdrop-blur-sm py-1">Models</h3>
+                <div class="space-y-1" id="model-list">
+                    <!-- Models injected here -->
+                </div>
+            </div>
+        </div>
+
+        <!-- Persist Memory Section -->
+        <div class="p-4 border-t border-gray-700/50">
+             <h3 class="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-2">My Knowledge</h3>
+             
+             <!-- Add Memory -->
+             <div class="flex gap-2 mb-3">
+                 <button id="add-text-btn" class="flex-1 bg-gray-800 hover:bg-gray-700 text-gray-300 text-xs py-2 px-2 rounded-lg transition-colors border border-gray-700 flex items-center justify-center gap-1">
+                    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="w-3 h-3">
+                      <path d="M10.75 4.75a.75.75 0 0 0-1.5 0v4.5h-4.5a.75.75 0 0 0 0 1.5h4.5v4.5a.75.75 0 0 0 1.5 0v-4.5h4.5a.75.75 0 0 0 0-1.5h-4.5v-4.5Z" />
+                    </svg>
+                    Add Note
+                 </button>
+                 <label class="flex-1 bg-gray-800 hover:bg-gray-700 text-gray-300 text-xs py-2 px-2 rounded-lg transition-colors border border-gray-700 flex items-center justify-center gap-1 cursor-pointer">
+                    <input type="file" id="file-upload" class="hidden">
+                    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="w-3 h-3">
+                      <path fill-rule="evenodd" d="M15.621 4.379a3 3 0 0 0-4.242 0l-7 7a3 3 0 0 0 4.241 4.243h.001l.497-.5a.75.75 0 0 1 1.064 1.057l-.498.501-.002.002a4.5 4.5 0 0 1-6.364-6.364l7-7a4.5 4.5 0 0 1 6.368 6.36l-3.455 3.553A2.625 2.625 0 1 1 9.52 9.52l3.45-3.451a.75.75 0 1 1 1.061 1.06l-3.45 3.451a1.125 1.125 0 0 0 1.587 1.595l3.454-3.553a3 3 0 0 0 0-4.242Z" clip-rule="evenodd" />
+                    </svg>
+                    Upload
+                 </label>
+             </div>
+
+             <!-- Memory List -->
+             <div class="space-y-2 max-h-48 overflow-y-auto pr-1 custom-scrollbar" id="memory-list">
+                 <!-- Memories injected here -->
+             </div>
+        </div>
+        
+        <div class="p-4 border-t border-gray-700/50 text-center text-xs text-gray-500">
+            Persistent Django App
+        </div>
+    </aside>
+    
+    <!-- Main Content -->
+    <main class="flex-1 flex flex-col items-center justify-center relative bg-gradient-to-br from-gray-900 via-gray-900 to-slate-900 max-w-full">
+        <!-- Header -->
+        <header class="w-full p-4 flex items-center justify-between md:justify-center border-b border-gray-700/30 bg-gray-900/80 backdrop-blur-md z-10 absolute top-0">
+             <button id="menu-btn" class="md:hidden text-gray-300 hover:text-white p-2">
+                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-6">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M3.75 6.75h16.5M3.75 12h16.5m-16.5 5.25h16.5" />
+                </svg>
+            </button>
+            <div class="flex items-center space-x-2">
+                <div class="w-2 h-2 rounded-full bg-green-500 shadow-[0_0_10px_rgba(34,197,94,0.5)]"></div>
+                <span id="current-model-name" class="font-medium text-gray-200 tracking-wide">Select a Model</span>
+            </div>
+            <div class="w-6 md:hidden"></div> <!-- Spacer -->
+        </header>
+
+        <!-- Chat Area -->
+        <div id="chat-container" class="flex-1 w-full max-w-4xl p-4 overflow-y-auto pt-20 pb-24 space-y-6 scroll-smooth">
+            <!-- Messages go here -->
+            <div class="flex flex-col items-center justify-center h-full text-gray-500 space-y-4 opacity-50" id="empty-state">
+                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-16">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M8.625 12a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Zm0 0H8.25m4.125 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Zm0 0H12m4.125 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Zm0 0h-.375M21 12c0 4.556-4.03 8.25-9 8.25a9.764 9.764 0 0 1-2.555-.337A5.972 5.972 0 0 1 5.41 20.97a5.969 5.969 0 0 1-.474-.065 4.48 4.48 0 0 0 .978-2.025c.09-.457-.133-.901-.467-1.226C3.93 16.178 3 14.159 3 12c0-4.556 4.03-8.25 9-8.25s9 3.694 9 8.25Z" />
+                </svg>
+                <p>Select a model and say hello!</p>
+            </div>
+        </div>
+
+        <!-- Input Area -->
+        <div class="w-full absolute bottom-0 p-4 bg-gradient-to-t from-gray-900 via-gray-900 to-transparent z-10">
+            <div class="max-w-4xl mx-auto relative">
+                <form id="chat-form" class="relative">
+                    <textarea 
+                        id="user-input" 
+                        rows="1" 
+                        class="w-full bg-gray-800/80 backdrop-blur-sm border border-gray-700 text-gray-100 rounded-2xl pl-4 pr-14 py-4 focus:outline-none focus:ring-2 focus:ring-indigo-500/50 focus:border-indigo-500/50 resize-none shadow-lg transition-all duration-200 placeholder-gray-500"
+                        placeholder="Type your message..."
+                        required
+                    ></textarea>
+                    <button 
+                        type="submit" 
+                        id="send-btn"
+                        class="absolute right-2 top-1/2 transform -translate-y-1/2 p-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl transition-all duration-200 shadow-lg shadow-indigo-500/20 group disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="size-5 group-hover:translate-x-0.5 transition-transform">
+                          <path d="M3.478 2.404a.75.75 0 0 0-.926.941l2.432 7.905H13.5a.75.75 0 0 1 0 1.5H4.984l-2.432 7.905a.75.75 0 0 0 .926.94 60.519 60.519 0 0 0 18.445-8.986.75.75 0 0 0 0-1.218A60.517 60.517 0 0 0 3.478 2.404Z" />
+                        </svg>
+                    </button>
+                </form>
+                <div class="text-center mt-2">
+                    <p class="text-[10px] text-gray-600">AI can make mistakes. Check important info.</p>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <!-- Add Memory Modal -->
+    <div id="memory-modal" class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm hidden opacity-0 transition-opacity duration-300">
+        <div class="bg-gray-800 rounded-2xl shadow-2xl w-full max-w-md border border-gray-700 transform scale-95 transition-transform duration-300" id="memory-modal-content">
+            <div class="p-6">
+                <h3 class="text-xl font-bold text-white mb-4">Add to Knowledge Base</h3>
+                <textarea id="memory-text" rows="5" class="w-full bg-gray-900 border border-gray-600 rounded-xl p-3 text-gray-200 focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none resize-none placeholder-gray-500" placeholder="Enter text to remember (e.g., project details, preferences)..."></textarea>
+                <div class="flex justify-end gap-3 mt-4">
+                    <button id="close-modal-btn" class="px-4 py-2 rounded-lg text-gray-300 hover:text-white hover:bg-gray-700 transition-colors">Cancel</button>
+                    <button id="save-memory-btn" class="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white shadow-lg transition-all">Save</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    {% load static %}
+    <script src="{% static 'js/app.js' %}"></script>
+</body>
+</html>
